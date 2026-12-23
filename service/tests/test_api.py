@@ -1,0 +1,103 @@
+import json
+import secrets
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import jwt
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy.engine import URL
+
+from app.config import ROOT, Settings
+from app.factory import create_app
+
+
+@pytest.fixture
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    url = URL.create("sqlite", database=str(tmp_path / "test.db"))
+    monkeypatch.setenv("DATABASE_URL", str(url))
+    command.upgrade(Config(str(ROOT / "alembic.ini")), "head")
+    return Settings(url, secrets.token_hex(32), secrets.token_urlsafe(18))
+
+
+@pytest.fixture
+def client(config: Settings) -> Iterator[TestClient]:
+    with TestClient(create_app(config)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def headers(client: TestClient, config: Settings) -> dict[str, str]:
+    response = client.post(
+        "/token", json={"username": config.admin_user, "password": config.admin_password}
+    )
+    assert response.status_code == 200
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def test_ready(client: TestClient) -> None:
+    assert client.get("/health").json() == {"status": "ok"}
+    info = client.get("/info")
+    assert info.status_code == 200
+    assert (info.json()["history_days"], info.json()["horizon_days"]) == (56, 28)
+    assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").json()["paths"]["/history"]["delete"]["security"]
+    assert client.get("/stats").json()["p50_ms"] is None
+
+
+@pytest.mark.parametrize("values", [[1] * 55, [1] * 57, [-1] * 56, [True] * 56])
+def test_validation(client: TestClient, values: list[int]) -> None:
+    res = client.post("/forward", json={"last_date": "2024-12-02", "revenue": values})
+    assert res.status_code == 422
+    assert client.get("/stats").json()["errors"] == 1
+
+
+def test_authentication(client: TestClient) -> None:
+    assert client.delete("/history").status_code == 401
+    assert client.get("/history", headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.post("/token", json={"username": "admin", "password": "wrong"}).status_code == 401
+
+
+@pytest.mark.parametrize("role,minutes,status", [("reader", 10, 403), ("admin", -1, 401)])
+def test_permissions(
+    client: TestClient, config: Settings, role: str, minutes: int, status: int
+) -> None:
+    now = datetime.now(UTC)
+    token = jwt.encode(
+        {
+            "sub": config.admin_user,
+            "role": role,
+            "iss": "sales-forecast",
+            "iat": now - timedelta(minutes=5),
+            "exp": now + timedelta(minutes=minutes),
+        },
+        config.jwt_secret,
+        algorithm="HS256",
+    )
+    assert (
+        client.delete("/history", headers={"Authorization": "Bearer " + token}).status_code
+        == status
+    )
+
+
+def test_forecast_history_and_stats(client: TestClient, headers: dict[str, str]) -> None:
+    payload = json.loads((ROOT / "examples/request.json").read_text(encoding="utf-8"))
+    result = client.post("/forward", json=payload)
+    assert result.status_code == 200
+    values = result.json()["forecast"]
+    assert len(values) == 28
+    assert values[:3] == pytest.approx([5600.62, 5685.96, 5614.74], abs=0.01)
+    assert min(values) >= 0
+    assert client.post("/forward", json={}).status_code == 422
+    assert client.get("/history", headers=headers).json()[0]["forecast"] == values
+    assert client.get("/history?offset=1", headers=headers).json() == []
+    assert client.get("/history?limit=0", headers=headers).status_code == 422
+    stats = client.get("/stats").json()
+    assert (stats["calls"], stats["successful"], stats["errors"]) == (2, 1, 1)
+    assert 0 <= stats["p50_ms"] <= stats["p95_ms"] <= stats["p99_ms"]
+    assert client.delete("/history", headers=headers).json()["deleted"] == 1
+    assert client.get("/history", headers=headers).json() == []
+    assert client.get("/stats").json()["calls"] == 2
