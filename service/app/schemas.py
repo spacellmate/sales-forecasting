@@ -3,34 +3,38 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+HISTORY_DAYS = 56
+HORIZON_DAYS = 28
+
 Amount = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 
 
 class ForecastInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
     last_date: date = Field(
-        le=date.max - timedelta(days=28),
+        le=date.max - timedelta(days=HORIZON_DAYS),
         description="Последний день истории продаж, ГГГГ-ММ-ДД",
     )
     revenue: list[Amount] = Field(
-        min_length=56,
-        max_length=56,
-        description="Суммарная выручка Mars за 56 последовательных дней, от ранних к поздним",
+        min_length=HISTORY_DAYS,
+        max_length=HISTORY_DAYS,
+        description=f"Суммарная выручка Mars за {HISTORY_DAYS} последовательных дней, от ранних к поздним",
     )
 
 
 class Forecast(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
     id: int
     created_at: datetime
     last_date: date
     model: str
     forecast: list[float] = Field(
-        min_length=28,
-        max_length=28,
-        description="Прогноз выручки на следующие 28 дней, начиная с дня после last_date",
+        min_length=HORIZON_DAYS,
+        max_length=HORIZON_DAYS,
+        description=f"Прогноз выручки на следующие {HORIZON_DAYS} дней, начиная с дня после last_date",
     )
-
 
 class ServiceInfo(BaseModel):
     purpose: str
