@@ -48,10 +48,20 @@ def test_ready(client: TestClient) -> None:
     assert client.get("/stats").json()["p50_ms"] is None
 
 
-@pytest.mark.parametrize("values", [[1] * 55, [1] * 57, [-1] * 56, [True] * 56])
-def test_validation(client: TestClient, values: list[int]) -> None:
-    res = client.post("/forward", json={"last_date": "2024-12-02", "revenue": values})
-    assert res.status_code == 422
+@pytest.mark.parametrize(
+    ("case", "values"),
+    [
+        ("short_history", [1] * 55),
+        ("long_history", [1] * 57),
+        ("negative_revenue", [-1] * 56),
+        ("bool_revenue", [True] * 56),
+    ],
+    ids=["short_history", "long_history", "negative_revenue", "bool_revenue"],
+)
+def test_validation(client: TestClient, case: str, values: list[int]) -> None:
+    payload = {"last_date": "2024-12-02", "revenue": values}
+    res = client.post("/forward", json=payload)
+    assert res.status_code == 422, f"Кейс {case} должен возвращать 422"
     assert client.get("/stats").json()["errors"] == 1
 
 
@@ -83,14 +93,18 @@ def test_permissions(
     )
 
 
+def _assert_model_forecast(values: list[float]) -> None:
+    assert len(values) == 28, "Прогноз должен содержать 28 дней"
+    assert values[:3] == pytest.approx([5600.62, 5685.96, 5614.74], abs=0.01)
+    assert min(values) >= 0, "Прогноз содержит отрицательную выручку"
+
+
 def test_forecast_history_and_stats(client: TestClient, headers: dict[str, str]) -> None:
     payload = json.loads((ROOT / "examples/request.json").read_text(encoding="utf-8"))
     result = client.post("/forward", json=payload)
     assert result.status_code == 200
     values = result.json()["forecast"]
-    assert len(values) == 28
-    assert values[:3] == pytest.approx([5600.62, 5685.96, 5614.74], abs=0.01)
-    assert min(values) >= 0
+    _assert_model_forecast(values)
     assert client.post("/forward", json={}).status_code == 422
     assert client.get("/history", headers=headers).json()[0]["forecast"] == values
     assert client.get("/history?offset=1", headers=headers).json() == []
