@@ -10,8 +10,11 @@ from app.schemas import ForecastInput, Statistics
 
 
 def predict(session: Session, model: SalesModel, data: ForecastInput) -> Prediction:
+    forecast = model.predict(data.revenue)
     row = Prediction(
-        model=model.name, last_date=data.last_date, forecast=model.predict(data.revenue)
+        model=model.name,
+        last_date=data.last_date,
+        forecast=forecast,
     )
     session.add(row)
     session.commit()
