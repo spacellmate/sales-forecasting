@@ -1,4 +1,5 @@
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
@@ -69,8 +70,19 @@ def history(
     session: DB,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    sort_by: Literal["id", "created_at", "last_date"] = "id",
+    order: Literal["asc", "desc"] = "desc",
 ) -> list[Forecast]:
-    return [Forecast.model_validate(row) for row in service.history(session, limit, offset)]
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="date_from must be <= date_to")
+    rows = service.history(
+        session, limit, offset,
+        date_from=date_from, date_to=date_to,
+        sort_by=sort_by, order=order,
+    )
+    return [Forecast.model_validate(row) for row in rows]
 
 
 @router.delete("/history", dependencies=admin, summary="Очистка прогнозов", responses=auth_errors)

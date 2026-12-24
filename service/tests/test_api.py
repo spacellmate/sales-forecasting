@@ -101,3 +101,37 @@ def test_forecast_history_and_stats(client: TestClient, headers: dict[str, str])
     assert client.delete("/history", headers=headers).json()["deleted"] == 1
     assert client.get("/history", headers=headers).json() == []
     assert client.get("/stats").json()["calls"] == 2
+
+
+
+def test_history_date_filters(client: TestClient, headers: dict[str, str]) -> None:
+    payload = json.loads((ROOT / "examples/request.json").read_text(encoding="utf-8"))
+    assert client.post("/forward", json=payload).status_code == 200
+
+    last_date = payload["last_date"]
+    r = client.get(f"/history?date_from={last_date}&date_to={last_date}", headers=headers)
+    assert r.status_code == 200
+    assert len(r.json()) == 1
+
+    r = client.get("/history?date_from=1900-01-01&date_to=1900-01-02", headers=headers)
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+def test_history_invalid_date_range(client: TestClient, headers: dict[str, str]) -> None:
+    r = client.get("/history?date_from=2024-12-10&date_to=2024-12-01", headers=headers)
+    assert r.status_code == 400
+
+
+def test_history_invalid_date_format(client: TestClient, headers: dict[str, str]) -> None:
+    r = client.get("/history?date_from=not-a-date", headers=headers)
+    assert r.status_code == 422
+
+
+def test_history_sorting(client: TestClient, headers: dict[str, str]) -> None:
+    payload = json.loads((ROOT / "examples/request.json").read_text(encoding="utf-8"))
+    assert client.post("/forward", json=payload).status_code == 200
+    r = client.get("/history?sort_by=last_date&order=asc", headers=headers)
+    assert r.status_code == 200
+    dates = [item["last_date"] for item in r.json()]
+    assert dates == sorted(dates)

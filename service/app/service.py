@@ -2,6 +2,8 @@ import numpy as np
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from datetime import date
+
 from app.db import Call, Prediction
 from app.model import SalesModel
 from app.schemas import ForecastInput, Statistics
@@ -16,8 +18,30 @@ def predict(session: Session, model: SalesModel, data: ForecastInput) -> Predict
     return row
 
 
-def history(session: Session, limit: int, offset: int) -> list[Prediction]:
-    query = select(Prediction).order_by(Prediction.id.desc()).limit(limit).offset(offset)
+def history(
+    session: Session,
+    limit: int,
+    offset: int,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    sort_by: str = "id",
+    order: str = "desc",
+) -> list[Prediction]:
+    query = select(Prediction)
+
+    if date_from is not None:
+        query = query.where(Prediction.last_date >= date_from)
+    if date_to is not None:
+        query = query.where(Prediction.last_date <= date_to)
+
+    sort_column = {
+        "id": Prediction.id,
+        "created_at": Prediction.created_at,
+        "last_date": Prediction.last_date,
+    }.get(sort_by, Prediction.id)
+
+    query = query.order_by(sort_column.asc() if order == "asc" else sort_column.desc())
+    query = query.limit(limit).offset(offset)
     return list(session.scalars(query))
 
 
