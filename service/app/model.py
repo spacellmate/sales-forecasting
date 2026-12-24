@@ -23,8 +23,18 @@ class SalesModel:
             self.linear = weights["output.weight"].astype(float)
             self.offset = weights["output.bias"].astype(float)
 
+        def _prepare_input(self, revenue: list[float]) -> Vector:
+        """Подготовка входных данных для прогнозирования."""
+        raw = np.asarray(revenue, dtype=float)
+        return (raw - self.mean) / self.std
+
+    def _validate_forecast(self, output: Vector) -> list[float]:
+        """Проверка результатов модели: без отрицательных значений, с округлением."""
+        restored = output * self.std + self.mean
+        return [round(max(0.0, float(x)), 2) for x in restored]
+
     def predict(self, revenue: list[float]) -> list[float]:
-        values = (np.asarray(revenue, dtype=float) - self.mean) / self.std
+        values = self._prepare_input(revenue)
         hidden = np.zeros(self.hidden_weights.shape[1])
         cell = np.zeros_like(hidden)
         for value in values:
@@ -33,4 +43,4 @@ class SalesModel:
             cell = sigmoid(forget_gate) * cell + sigmoid(input_gate) * np.tanh(candidate)
             hidden = sigmoid(output_gate) * np.tanh(cell)
         output = self.linear @ hidden + self.offset
-        return [round(max(0.0, float(x)), 2) for x in output * self.std + self.mean]
+        return self._validate_forecast(output)В
